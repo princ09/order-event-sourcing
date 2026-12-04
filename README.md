@@ -3,7 +3,7 @@
 An order service where the source of truth is an append-only event log, not a table of current rows. Node backend plus a static page with a replay UI.
 
 - **Live demo:** https://princ09.github.io/order-event-sourcing/ (pick "Live API" to use the Render backend)
-- **API:** __API__/health
+- **API:** https://order-event-sourcing.onrender.com/health
 
 ## What it does
 - **Commands to events:** `CreateOrder`, `AddItem`, `RemoveItem`, `Pay`, `Ship`, `Cancel`. Each is checked against the current state (for example, you cannot ship an unpaid order) and produces events or an error, never a partial write.

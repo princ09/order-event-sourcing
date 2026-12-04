@@ -10,7 +10,7 @@
 <div class="g"><div><h3>Read model: orders <small id="at"></small></h3><table id="orders"></table><p id="stats"></p></div><div><h3>Event log</h3><table id="log"></table></div></div>
 <script type="module">
 import {OrderSystem} from './engine.js';
-const API='__API__',$=id=>document.getElementById(id);
+const API='https://order-event-sourcing.onrender.com',$=id=>document.getElementById(id);
 const sys=new OrderSystem();
 const local={
  async cmd(c){return sys.handle(c)},
