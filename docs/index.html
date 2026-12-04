@@ -1,0 +1,47 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Event-sourced orders (CQRS)</title>
+<style>body{background:#0a192f;color:#ccd6f6;font:14px/1.5 monospace;max-width:1000px;margin:24px auto;padding:0 16px}a{color:#64ffda}input,select,button{font:inherit;background:#112240;color:#ccd6f6;border:1px solid #233554;border-radius:4px;padding:5px}button{color:#64ffda;border-color:#64ffda;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{border:1px solid #233554;padding:3px 8px;text-align:left}small{color:#8892b0}.g{display:grid;grid-template-columns:1fr 1fr;gap:16px}.err{color:#ff6b6b}input[type=range]{width:100%}@media(max-width:800px){.g{grid-template-columns:1fr}}</style>
+<a href="https://princ09.github.io/projects.html">&larr; Projects</a> · <a href="https://github.com/princ09/order-event-sourcing">Code</a>
+<h1>Event-sourced orders (CQRS)</h1>
+<p>Commands are checked against business rules and become immutable events in an append-only log. The orders table is a read model built from the log. Drag the slider to replay history, or rebuild the read model from scratch and check it matches.</p>
+<p>Engine: <select id="mode"><option value="local">In-browser</option><option value="live">Live API (Render free, first call ~50 s)</option></select> <small id="st"></small></p>
+<p>Order <input id="oid" value="A-1" size="6"> Customer <input id="cust" value="Asha" size="8"> SKU <input id="sku" value="pen" size="6"> Qty <input id="qty" value="2" size="3"> Price <input id="price" value="5" size="4"></p>
+<p><button data-c="CreateOrder">Create</button> <button data-c="AddItem">Add item</button> <button data-c="RemoveItem">Remove item</button> <button data-c="Pay">Pay</button> <button data-c="Ship">Ship</button> <button data-c="Cancel">Cancel</button> <button id="stale">Add item with stale version (conflict)</button> <span id="msg" class="err"></span></p>
+<p>History position: <b id="pos"></b> <input type="range" id="slider" min="0" max="0" value="0"> <button id="rebuild">Rebuild read model from log &amp; verify</button> <small id="rb"></small></p>
+<div class="g"><div><h3>Read model: orders <small id="at"></small></h3><table id="orders"></table><p id="stats"></p></div><div><h3>Event log</h3><table id="log"></table></div></div>
+<script type="module">
+import {OrderSystem} from './engine.js';
+const API='__API__',$=id=>document.getElementById(id);
+const sys=new OrderSystem();
+const local={
+ async cmd(c){return sys.handle(c)},
+ async orders(at){const p=at?sys.replayAll(at):sys.proj;return{orders:Object.values(p.orders),revenue:p.revenue,byStatus:p.byStatus,checkpoint:p.checkpoint}},
+ async events(){return{events:sys.store.events}},
+ async version(id){return sys.store.versions.get(id)||0},
+ async rebuild(){const m=sys.verify();sys.rebuildProjections();return{matchedBeforeRebuild:m}}};
+const j=async(p,o)=>{$('st').textContent='working...';try{const r=await fetch(API+p,o);const d=await r.json();$('st').textContent='';if(!r.ok)throw new Error(d.error||r.status);return d}catch(e){$('st').textContent='';throw e}};
+const live={
+ cmd:c=>j('/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(c)}),
+ orders:at=>j('/orders'+(at?'?at='+at:'')),events:()=>j('/events'),
+ version:async id=>(await j('/orders/'+encodeURIComponent(id))).version,
+ rebuild:()=>j('/rebuild',{method:'POST'})};
+const eng=()=>$('mode').value==='live'?live:local;
+let total=0;
+async function refresh(keepSlider){
+ const ev=(await eng().events()).events;total=ev.length;const s=$('slider');
+ const atNow=!keepSlider||+s.value>=+s.max;s.max=total;if(atNow)s.value=total;const at=+s.value;
+ const o=await eng().orders(at<total?at:0);
+ $('pos').textContent=`${at} / ${total}`;$('at').textContent=at<total?'(as of event '+at+', read only)':'(live)';
+ $('orders').innerHTML='<tr><th>order</th><th>customer</th><th>status</th><th>items</th><th>total</th></tr>'+o.orders.map(x=>`<tr><td>${x.id}</td><td>${esc(x.customer)}</td><td>${x.status}</td><td>${x.items}</td><td>${x.total}</td></tr>`).join('');
+ $('stats').textContent='revenue '+o.revenue+' · by status '+JSON.stringify(o.byStatus);
+ $('log').innerHTML='<tr><th>#</th><th>stream</th><th>v</th><th>type</th><th>data</th></tr>'+ev.slice(-30).map(e=>`<tr style="${e.seq>at?'opacity:.35':''}"><td>${e.seq}</td><td>${esc(e.streamId)}</td><td>${e.version}</td><td>${e.type}</td><td>${esc(JSON.stringify(e.data))}</td></tr>`).join('');
+}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const build=t=>({type:t,orderId:$('oid').value,customer:$('cust').value,sku:$('sku').value,qty:+$('qty').value,price:+$('price').value});
+async function run(c){$('msg').textContent='';try{await eng().cmd(c)}catch(e){$('msg').textContent=e.message}await refresh()}
+document.querySelectorAll('button[data-c]').forEach(b=>b.onclick=()=>run(build(b.dataset.c)));
+$('stale').onclick=async()=>{const v=await eng().version($('oid').value);run({...build('AddItem'),expectedVersion:Math.max(0,v-1)})};
+$('rebuild').onclick=async()=>{const r=await eng().rebuild();$('rb').textContent=r.matchedBeforeRebuild?'Replayed log matches the live read model.':'MISMATCH between replay and live read model.';await refresh()};
+$('slider').oninput=()=>refresh(true);$('mode').onchange=()=>refresh();
+for(const c of [{type:'CreateOrder',orderId:'A-1',customer:'Asha'},{type:'AddItem',orderId:'A-1',sku:'pen',qty:2,price:5},{type:'Pay',orderId:'A-1'}])sys.handle(c);
+refresh();
+</script></html>
